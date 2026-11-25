@@ -37,6 +37,20 @@ import java.util.*;
 
 public class ReleaseNotesModel extends AbstractModel {
 
+    private static final List<String> COMMON_EXCLUDED_LABELS = Arrays.asList(
+            "release-note", "openjdk-na", "testbug", "test-bug", "noreg-self");
+
+    private final List<String> excludedLabels;
+
+    private boolean hasExcludedLabel(Issue issue) {
+        for (String label : issue.getLabels()) {
+            if (excludedLabels.contains(label)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private final String release;
     private final boolean includeCarryovers;
     private final List<Issue> jepIssues;
@@ -49,10 +63,17 @@ public class ReleaseNotesModel extends AbstractModel {
         this.release = release;
         this.includeCarryovers = includeCarryovers;
 
+        int majorRelease = Versions.parseMajor(release);
+        int minorRelease = Versions.parseMinor(release);
+
+        // Only the "jdk<major>u-na" label of the requested major release is excluded
+        excludedLabels = new ArrayList<>(COMMON_EXCLUDED_LABELS);
+        excludedLabels.add("jdk" + majorRelease + "u-na");
+
         Multimap<Issue, Issue> issues = jiraIssues.getIssuesWithBackportsFull("project = JDK" +
                 " AND (status in (Closed, Resolved))" +
                 " AND (resolution not in (\"Won't Fix\", Duplicate, \"Cannot Reproduce\", \"Not an Issue\", Withdrawn))" +
-                " AND (labels not in (release-note, testbug, openjdk-na, testbug) OR labels is EMPTY)" +
+                " AND (labels not in (" + String.join(", ", excludedLabels) + ") OR labels is EMPTY)" +
                 " AND (summary !~ 'testbug')" +
                 " AND (summary !~ 'problemlist') AND (summary !~ 'problem list') AND (summary !~ 'release note')" +
                 " AND (issuetype != CSR)" +
@@ -66,10 +87,12 @@ public class ReleaseNotesModel extends AbstractModel {
 
         carriedOver = new TreeSet<>(DEFAULT_ISSUE_SORT);
 
-        int majorRelease = Versions.parseMajor(release);
-        int minorRelease = Versions.parseMinor(release);
-
         for (Issue issue : issues.keySet()) {
+            // The query matches the backport, but the labels may sit on the "backport of" parent issue
+            if (hasExcludedLabel(issue)) {
+                continue;
+            }
+
             boolean firstInTrain = false;
 
             // Check the root issue is later than the one we want for the backport
